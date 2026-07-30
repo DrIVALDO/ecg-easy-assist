@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="theme-color" content="#059669"/>
+<title>ECG.EASY ASSIST</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:'Inter',-apple-system,sans-serif;background:#f3fcf7}
+input,select,textarea{font-family:'Inter',sans-serif;font-size:13px;color:#0f172a;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 14px;width:100%;outline:none;box-sizing:border-box;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:#059669;background:#fff}
+textarea{resize:vertical;line-height:1.65}
+button{cursor:pointer;font-family:'Inter',sans-serif;transition:all .15s;border:none}
+button:active{transform:scale(.98)}
+label{font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.75)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes slideIn{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
+.hover-card{transition:all .15s}
+.hover-card:hover{border-color:#10b981!important;transform:translateY(-1px);box-shadow:0 4px 16px rgba(16,185,129,.1)!important}
+.hover-row{transition:all .15s}
+.hover-row:hover{border-color:#10b981!important}
+/* Scrollbar */
+::-webkit-scrollbar{width:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:99px}
+/* Mobile */
+@media(max-width:640px){
+  #sidebar{display:none}
+  #main{padding:12px!important}
+  .hero-clock{display:none!important}
+  .hero-title{font-size:22px!important}
+  .hero-pad{padding:24px 20px!important;border-radius:28px!important}
+  .metrics-row{flex-wrap:wrap!important}
+  .metrics-row>div{flex:calc(50% - 6px)!important;min-width:0}
+  .grid2{grid-template-columns:1fr!important}
+  .grid3{grid-template-columns:1fr!important}
+  .mobile-fab{bottom:16px!important;right:16px!important}
+  #topbar{padding:12px 16px!important}
+  #content{padding:12px 14px 80px!important}
+}
+</style>
+</head>
+<body>
+
+<div id="app" style="display:flex;height:100vh;overflow:hidden"></div>
+
+<script>
+// ── Design system ──────────────────────────────────────────────
+const C={
+  bg:"#f3fcf7",primary:"#059669",accent:"#10b981",accentBg:"#ecfdf5",
+  sidebar:"#111827",sidebarM:"#1f2937",card:"#ffffff",
+  text:"#0f172a",muted:"#64748b",border:"#cbd5e1",borderLt:"#e2e8f0",
+  p1:"#dc2626",p2:"#ea580c",p3:"#d97706",p4:"#059669",info:"#2563eb"
+};
+
+// ── AI Prompt ─────────────────────────────────────────────────
+const PROMPT=`Você é um cardiologista especialista em ECG. Analise a imagem e retorne APENAS JSON válido sem markdown:
+{"verificacao_tecnica":{"velocidade":"25 mm/s","amplitude":"10 mm/mV","qualidade":"boa","artefatos":"ausentes","cabos":"adequado","laudo_viavel":true},"ritmo":{"tipo":"sinusal","regularidade":"regular","fonte":"nó sinusal","notas":""},"frequencia":{"bpm":72,"metodo":"intervalos RR","classificacao":"normal"},"eixo_eletrico":{"graus":"+60°","classificacao":"normal"},"onda_p":{"presente":true,"morfologia":"normal","duracao_ms":80,"amplitude_mm":1.5,"notas":""},"intervalo_pr":{"duracao_ms":160,"classificacao":"normal","notas":""},"complexo_qrs":{"duracao_ms":90,"classificacao":"normal","morfologia":"normal","progressao_r":"normal","notas":""},"segmento_st":{"alteracoes":false,"descricao":"isoelétrico","derivacoes_afetadas":[],"morfologia":"normal"},"onda_t":{"morfologia":"normal","derivacoes_afetadas":[],"notas":""},"intervalo_qt":{"qt_ms":380,"qtc_ms":420,"classificacao":"normal","formula":"Bazett"},"achados_adicionais":[],"conclusao":{"diagnostico_principal":"ECG dentro dos limites normais","diagnosticos_diferenciais":[],"urgencia":"rotina","recomendacoes":"","resumo_laudo":"Ritmo sinusal regular com frequência de 72 bpm. Eixo elétrico normal. Onda P normal. Intervalo PR normal. QRS de duração normal. Segmento ST isoelétrico. Onda T sem alterações. QTc normal."}}
+Se não for ECG: {"erro":"Imagem não identificada como ECG válido."}
+Urgência: rotina/urgente/emergência. QRS: normal<110ms, borderline 110-119ms, alargado≥120ms. PR normal 120-200ms.
+IMPORTANTE: NUNCA use travessões (—) no texto do resumo_laudo. Escreva como um cardiologista experiente escreveria à mão: frases diretas, afirmativas, sem pontuação decorativa. Exemplo correto: "Ritmo sinusal regular com frequência de 72 bpm. Eixo normal. Intervalo PR normal. QRS sem alterações." Nunca escreva "ECG — normal" ou "ritmo — sinusal".`;
+
+// ── State ──────────────────────────────────────────────────────
+let state={
+  step:"home",     // home|preview|analyzing|review|validate|signed
+  nav:"dash",      // dash|hist|config
+  modal:false,     // upload modal
+  aiPanel:false,
+  preview:null,
+  b64:null,
+  mime:"image/jpeg",
+  error:null,
+  report:{},
+  doctor:{nome:"",crm:"",uf:"GO"},
+  history:[],
+  signTime:"",
+  copied:false,
+  viewLaudo:null,
+  apiKey:localStorage.getItem("ecg_api_key")||"",
+  showKeyModal:!localStorage.getItem("ecg_api_key"),
+  clinicName:localStorage.getItem("ecg_clinic")||"",
+  specialty:localStorage.getItem("ecg_specialty")||"",
+  logo:localStorage.getItem("ecg_logo")||""
+};
+
+function setState(updates){
+  state={...state,...updates};
+  render();
+}
+
+// Clock
+setInterval(function(){
+  var n=new Date();
+  var hh=n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  var ss=n.toLocaleTimeString("pt-BR",{second:"2-digit"});
+  var dd=n.toLocaleDateString("pt-BR",{weekday:"short",day:"numeric",month:"short"});
+  var ct=document.getElementById("ecg-clk-t");
+  var cd=document.getElementById("ecg-clk-d");
+  if(ct)ct.innerHTML=hh+'<span style="font-size:19px;color:#10b981">:'+ss+'</span>';
+  if(cd)cd.textContent=dd;
+},1000);
+
+// ── Helpers ───────────────────────────────────────────────────
+function pColorFn(u){
+  if(u==="emergência"||u==="emergencia")return C.p1;
+  if(u==="urgente")return C.p2;
+  return C.p4;
+}
+
+function genLaudo(r){
+  const p=[];
+  if(r.ritmo_tipo)p.push(`Ritmo ${r.ritmo_tipo} ${r.ritmo_reg||"regular"} com frequência de ${r.fc_bpm||"??"} bpm.`);
+  if(r.eixo)p.push(`Eixo elétrico ${r.eixo} (${r.eixo_class||"normal"}).`);
+  if(r.ondaP)p.push(`Onda P ${r.ondaP}.`);
+  if(r.pr_ms)p.push(`Intervalo PR de ${r.pr_ms} ms (${r.pr_class||"normal"}).`);
+  if(r.qrs_ms)p.push(`QRS com duração de ${r.qrs_ms} ms (${r.qrs_class||"normal"})${r.qrs_morf&&r.qrs_morf!=="normal"?`, morfologia ${r.qrs_morf}`:""}.`);
+  if(r.st_desc)p.push(`Segmento ST ${r.st_desc}${r.st_der?` em ${r.st_der}`:""}.`);
+  if(r.ondaT)p.push(`Onda T ${r.ondaT}.`);
+  if(r.qtc_ms)p.push(`QTc de ${r.qtc_ms} ms (${r.qtc_class||"normal"}).`);
+  if(r.achados)p.push(`Achados adicionais: ${r.achados}.`);
+  if(r.diagnostico)p.push(`Conclusão: ${r.diagnostico}.`);
+  return p.join(" ");
+}
+
+function updateR(k,v){
+  const n={...state.report,[k]:v};
+  if(k!=="laudo_texto")n.laudo_texto=genLaudo(n);
+  setState({report:n,error:null});
+}
+
+function handleFileInput(file){
+  if(!file)return;
+  const ok=["image/jpeg","image/png","image/gif","image/webp"];
+  if(!ok.includes(file.type)){setState({error:"Use JPG, PNG ou WebP."});return;}
+  const reader=new FileReader();
+  reader.onload=e=>{
+    setState({preview:e.target.result,b64:e.target.result.split(",")[1],mime:file.type,modal:false,step:"preview",error:null});
+  };
+  reader.readAsDataURL(file);
+}
+
+async function analyze(){
+  if(!state.b64)return;
+  if(!state.apiKey){setState({showKeyModal:true,error:null});return;}
+  setState({step:"analyzing",error:null});
+  try{
+    const res=await fetch("https://api.anthropic.com/v1/messages",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "x-api-key":state.apiKey,
+        "anthropic-version":"2023-06-01",
+        "anthropic-dangerous-direct-browser-access":"true"
+      },
+      body:JSON.stringify({
+        model:"claude-sonnet-4-6",max_tokens:2000,system:PROMPT,
+        messages:[{role:"user",content:[
+          {type:"image",source:{type:"base64",media_type:state.mime,data:state.b64}},
+          {type:"text",text:"Analise este ECG e retorne o JSON."}
+        ]}]
+      })
+    });
+    const data=await res.json();
+    if(data.error)throw new Error(data.error.message);
+    const raw=(data.content||[]).map(b=>b.text||"").join("");
+    const parsed=JSON.parse(raw.replace(/```json|```/g,"").trim());
+    if(parsed.erro)throw new Error(parsed.erro);
+    // Remove em dashes from all text fields (AI tell)
+    function cleanDash(v){return typeof v==="string"?v.replace(/\s*—\s*/g," ").replace(/^\s+|\s+$/g,""):v;}
+    if(parsed.conclusao){
+      parsed.conclusao.resumo_laudo=cleanDash(parsed.conclusao.resumo_laudo);
+      parsed.conclusao.diagnostico_principal=cleanDash(parsed.conclusao.diagnostico_principal);
+      parsed.conclusao.recomendacoes=cleanDash(parsed.conclusao.recomendacoes);
+    }
+    if(parsed.ritmo)parsed.ritmo.notas=cleanDash(parsed.ritmo.notas);
+    if(parsed.achados_adicionais)parsed.achados_adicionais=parsed.achados_adicionais.map(cleanDash);
+    const a=parsed;
+    const r={
+      pac_nome:"",pac_id:"",pac_data:new Date().toISOString().slice(0,10),
+      ritmo_tipo:a.ritmo?.tipo||"",ritmo_reg:a.ritmo?.regularidade||"regular",
+      fc_bpm:a.frequencia?.bpm||"",fc_class:a.frequencia?.classificacao||"normal",
+      eixo:a.eixo_eletrico?.graus||"",eixo_class:a.eixo_eletrico?.classificacao||"normal",
+      ondaP:a.onda_p?.morfologia||"",
+      pr_ms:a.intervalo_pr?.duracao_ms||"",pr_class:a.intervalo_pr?.classificacao||"normal",
+      qrs_ms:a.complexo_qrs?.duracao_ms||"",qrs_class:a.complexo_qrs?.classificacao||"normal",
+      qrs_morf:a.complexo_qrs?.morfologia||"normal",qrs_prog:a.complexo_qrs?.progressao_r||"normal",
+      st_desc:a.segmento_st?.descricao||"",st_der:(a.segmento_st?.derivacoes_afetadas||[]).join(", "),
+      ondaT:a.onda_t?.morfologia||"",
+      qtc_ms:a.intervalo_qt?.qtc_ms||"",qtc_class:a.intervalo_qt?.classificacao||"normal",
+      achados:(a.achados_adicionais||[]).join("; "),
+      diagnostico:a.conclusao?.diagnostico_principal||"",
+      urgencia:a.conclusao?.urgencia||"rotina",
+      laudo_texto:a.conclusao?.resumo_laudo||""
+    };
+    setState({report:r,step:"review"});
+  }catch(err){
+    setState({error:err.message||"Erro ao analisar. Verifique se a imagem é um ECG legível.",step:"preview"});
+  }
+}
+
+function doSign(){
+  if(!state.doctor.nome||!state.doctor.crm){setState({error:"Preencha nome e CRM."});return;}
+  const t=new Date().toLocaleString("pt-BR");
+  const laudo={
+    id:`ECG-${String(state.history.length+1).padStart(4,"0")}`,
+    pac:state.report.pac_nome||"Não identificado",
+    id_pac:state.report.pac_id||"",
+    data:t,dx:state.report.diagnostico,
+    urgencia:state.report.urgencia,
+    medico:`${state.doctor.nome} · CRM/${state.doctor.uf} ${state.doctor.crm}`,
+    preview:state.preview,
+    report:{...state.report},
+    doctor:{...state.doctor},
+    signTime:t
+  };
+  setState({history:[laudo,...state.history],signTime:t,step:"signed",error:null});
+}
+
+function saveApiKey(){
+  const k=(document.getElementById("keyInput")||{}).value||state.keyInput;
+  if(!k||!k.startsWith("sk-")){setState({error:"Chave inválida. Deve começar com sk-"});return;}
+  localStorage.setItem("ecg_api_key",k);
+  setState({apiKey:k,showKeyModal:false,error:null,keyInput:""});
+}
+
+function clearApiKey(){
+  localStorage.removeItem("ecg_api_key");
+  setState({apiKey:"",showKeyModal:true});
+}
+
+function resetFlow(){
+  setState({step:"home",preview:null,b64:null,report:{},doctor:{nome:"",crm:"",uf:"GO"},error:null,modal:false,signTime:"",viewLaudo:null});
+}
+
+// ── SVG icons (inline) ────────────────────────────────────────
+const icons={
+  heart:`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
+  upload:`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  camera:`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
+  plus:`<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  x:`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  check:`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  back:`<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`,
+  hist:`<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="12 8 12 12 14 14"/><path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"/></svg>`,
+  dash:`<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>`,
+  copy:`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+  sparkle:`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z"/><path d="M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z"/><path d="M5 15l.8 2.2L8 18l-2.2.8L5 21l-.8-2.2L2 18l2.2-.8z"/></svg>`,
+  chevron:`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+  key:`<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>`,
+  file:`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+};
+
+function icon(name,color,size){
+  const s=icons[name]||"";
+  return s.replace(/width="\d+"/,`width="${size||16}"`).replace(/height="\d+"/,`height="${size||16}"`).replace(/stroke="currentColor"/,`stroke="${color||"currentColor"}"`);
+}
+
+// ── Build HTML helpers ────────────────────────────────────────
+function el(tag,attrs,innerHTML){
+  const a=Object.entries(attrs||{}).map(([k,v])=>`${k}="${v}"`).join(" ");
+  return `<${tag} ${a}>${innerHTML||""}</${tag}>`;
+}
+
+function card(content,extra){
+  return `<div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px;${extra||""}">${content}</div>`;
+}
+
+function sectionLabel(t){
+  return `<div style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.9px;margin-bottom:14px;">${t}</div>`;
+}
+
+function fieldRow(lbl,inputHtml){
+  return `<div style="margin-bottom:12px"><label>${lbl}</label>${inputHtml}</div>`;
+}
+
+function inp(id,val,placeholder,type){
+  return `<input id="${id}" type="${type||"text"}" value="${(val||"").toString().replace(/"/g,"&quot;")}" placeholder="${placeholder||""}" onchange="updateR('${id}',this.value)"/>`;
+}
+
+function sel(id,val,opts){
+  const options=opts.map(o=>`<option value="${o}"${o===val?" selected":""}>${o}</option>`).join("");
+  return `<select id="${id}" onchange="updateR('${id}',this.value)">${options}</select>`;
+}
+
+function btnPrimary(label,onclick,full){
+  return '<button onclick="'+onclick+'" style="display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:12px 22px;border-radius:10px;border:none;background:'+C.primary+';color:#fff;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px '+C.primary+'35;'+(full?"width:100%;":"")+'" >'+label+'</button>';
+}
+
+// ── Render ────────────────────────────────────────────────────
+function render(){
+  const s=state;
+  const _now=new Date();
+  const hh=_now.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  const ss=_now.toLocaleTimeString("pt-BR",{second:"2-digit"});
+  const dd=_now.toLocaleDateString("pt-BR",{weekday:"short",day:"numeric",month:"short"});
+  const fullDate=_now.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+  const r=s.report;
+  const isEmerg=r.urgencia==="emergência"||r.urgencia==="emergencia";
+  const isUrgent=r.urgencia==="urgente";
+  const uc=isEmerg?C.p1:isUrgent?C.p2:C.p4;
+
+  // ── Upload modal ──
+  const modal=s.modal?`
+  <div onclick="if(event.target===this)setState({modal:false})" style="position:fixed;inset:0;background:rgba(2,6,23,.72);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;animation:fadeUp .18s">
+    <div style="background:${C.card};border-radius:24px;padding:28px 24px;width:100%;max-width:360px;box-shadow:0 24px 60px rgba(0,0,0,.4)">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:22px">
+        <div style="font-size:16px;font-weight:700;color:${C.text}">Enviar ECG</div>
+        <button onclick="setState({modal:false})" style="background:none;border:none;padding:4px;color:${C.muted}">${icon("x",C.muted,18)}</button>
+      </div>
+
+      <div onclick="document.getElementById('camInput').click()" class="hover-card"
+        style="border:2px solid ${C.borderLt};border-radius:14px;padding:18px 16px;margin-bottom:10px;cursor:pointer;display:flex;align-items:center;gap:14px">
+        <div style="width:48px;height:48px;border-radius:13px;background:${C.primary}15;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:${C.primary}">
+          ${icon("camera",C.primary,22)}
+        </div>
+        <div>
+          <div style="font-size:14px;font-weight:700;color:${C.text};margin-bottom:2px">Tirar foto</div>
+          <div style="font-size:12px;color:${C.muted}">Abrir câmera do dispositivo</div>
+        </div>
+      </div>
+      <input id="camInput" type="file" accept="image/*" capture="environment" style="display:none" onchange="handleFileInput(this.files[0])"/>
+
+      <div onclick="document.getElementById('fileInput').click()" class="hover-card"
+        style="border:2px solid ${C.borderLt};border-radius:14px;padding:18px 16px;cursor:pointer;display:flex;align-items:center;gap:14px">
+        <div style="width:48px;height:48px;border-radius:13px;background:${C.info}12;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:${C.info}">
+          ${icon("upload",C.info,22)}
+        </div>
+        <div>
+          <div style="font-size:14px;font-weight:700;color:${C.text};margin-bottom:2px">Escolher arquivo</div>
+          <div style="font-size:12px;color:${C.muted}">Galeria · JPG, PNG, WebP</div>
+        </div>
+      </div>
+      <input id="fileInput" type="file" accept="image/*" style="display:none" onchange="handleFileInput(this.files[0])"/>
+
+      ${s.error?`<div style="margin-top:12px;font-size:12px;color:${C.p1};padding:8px 12px;background:#FEF2F2;border-radius:8px">${s.error}</div>`:""}
+    </div>
+  </div>`:"";
+
+  // ── Sidebar ──
+  const navItems=[
+    {id:"dash",label:"Dashboard",ico:"dash"},
+    {id:"hist",label:"Histórico",ico:"hist",badge:s.history.length||null},
+    {id:"config",label:"Configurações",ico:"key"},
+  ];
+  const sidebar=`
+  <div id="sidebar" style="width:210px;flex-shrink:0;background:${C.sidebar};display:flex;flex-direction:column;height:100vh;position:sticky;top:0">
+    <div style="padding:22px 16px 16px">
+      <div style="display:flex;align-items:center;gap:9px">
+        <div style="width:33px;height:33px;border-radius:9px;background:${C.primary};display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px ${C.primary}50;color:white">
+          ${icon("heart","white",15)}
+        </div>
+        <div>
+          <div style="font-size:13px;font-weight:800;color:white;letter-spacing:-.2px">ECG.EASY</div>
+          <div style="font-size:9px;color:${C.accent};font-weight:700;letter-spacing:1.5px">ASSIST</div>
+        </div>
+      </div>
+    </div>
+    <div style="height:1px;background:rgba(255,255,255,.06);margin:0 14px 8px"></div>
+    <nav style="padding:4px 8px;flex:1">
+      ${navItems.map(n=>{
+        const on=s.nav===n.id&&(s.step==="home");
+        return `<div onclick="setState({nav:'${n.id}',viewLaudo:null})" style="display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:9px;margin-bottom:2px;cursor:pointer;background:${on?C.sidebarM:"transparent"};border-left:3px solid ${on?C.accent:"transparent"}">
+          <span style="color:${on?C.accent:C.muted}">${icon(n.ico,on?C.accent:C.muted,15)}</span>
+          <span style="font-size:13px;font-weight:${on?600:400};color:${on?"white":C.muted};flex:1">${n.label}</span>
+          ${n.badge?`<span style="font-size:10px;font-weight:700;background:${C.primary};color:white;padding:1px 7px;border-radius:99px">${n.badge}</span>`:""}
+        </div>`;
+      }).join("")}
+    </nav>
+    <div style="padding:12px 12px 18px;border-top:1px solid rgba(255,255,255,.06)">
+      <div style="display:flex;align-items:center;gap:9px">
+        <div style="width:34px;height:34px;border-radius:9px;background:${C.primary}22;display:flex;align-items:center;justify-content:center;border:1px solid ${C.primary}40">
+          <span style="font-size:12px;font-weight:800;color:${C.accent}">IJ</span>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:700;color:white">Dr. Ivaldo</div>
+          <div style="font-size:10px;color:${C.muted}">CRM-GO 28.829</div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  // ── Topbar ──
+  const stepLabel={home:"Dashboard",preview:"Pré-visualização",analyzing:"Analisando ECG...",review:"Revisar laudo",validate:"Validação médica",signed:"Laudo concluído"}[s.step]||"";
+  const topbar=`
+  <div id="topbar" style="padding:14px 24px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid ${C.borderLt};background:${C.bg};position:sticky;top:0;z-index:10;flex-shrink:0">
+    <div style="font-size:14px;font-weight:600;color:${C.text}">${stepLabel}</div>
+    <div style="display:flex;align-items:center;gap:8px">
+      ${s.step!=="home"&&s.step!=="signed"?`<button onclick="resetFlow()" style="background:none;border:1px solid ${C.borderLt};border-radius:8px;padding:6px 12px;font-size:12px;color:${C.muted};display:flex;align-items:center;gap:5px">${icon("x",C.muted,13)} Cancelar</button>`:""}
+      ${(s.step==="home"||s.step==="signed")?`<button onclick="setState({modal:true,error:null})" style="background:${C.primary};color:white;border:none;border-radius:9px;padding:8px 16px;font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;box-shadow:0 2px 8px ${C.primary}35;cursor:pointer">${icon("plus","white",14)} Novo ECG</button>`:""}
+    </div>
+  </div>`;
+
+  // ── Main content ──
+  let content="";
+
+  // HOME — DASHBOARD
+  if(s.step==="home"&&s.nav==="dash"){
+    content=`
+    <!-- Hero -->
+    <div class="hero-pad" style="background:#020617;border-radius:48px;border:1px solid rgba(255,255,255,.05);box-shadow:0 25px 50px -12px rgba(0,0,0,.5);padding:36px 44px;margin-bottom:20px;position:relative;overflow:hidden">
+      <div style="position:absolute;top:-80px;left:60px;width:350px;height:280px;border-radius:999px;background:${C.primary}18;filter:blur(80px);pointer-events:none"></div>
+      <svg style="position:absolute;bottom:0;left:0;opacity:.055" viewBox="0 0 700 70" preserveAspectRatio="none" width="100%" height="70">
+        <polyline fill="none" stroke="${C.accent}" stroke-width="2.2" stroke-linejoin="round" points="0,35 50,35 65,35 78,12 91,58 104,35 160,35 200,35 204,28 208,5 212,65 216,35 240,35 320,35 330,26 340,5 350,65 360,35 390,35 460,35 468,24 476,24 484,35 530,35 545,35 549,28 553,5 557,65 561,35 590,35 700,35"/>
+      </svg>
+      <div style="position:relative;max-width:58%">
+        <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 11px;border-radius:99px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.2);margin-bottom:14px">
+          <div style="width:6px;height:6px;border-radius:99px;background:${C.accent};animation:pulse 1.8s infinite"></div>
+          <span style="font-size:10px;font-weight:700;color:${C.accent};letter-spacing:1px">HMM · CNES 2382466</span>
+        </div>
+        <h1 class="hero-title" style="font-size:28px;font-weight:800;color:white;margin:0 0 8px;line-height:1.2;font-family:'Plus Jakarta Sans',Inter,sans-serif">
+          Bem-vindo, <span style="color:${C.accent}">Dr. Ivaldo</span>
+        </h1>
+        <p style="font-size:13px;color:#94a3b8;margin:0 0 22px">${fullDate}</p>
+        <button onclick="setState({modal:true,error:null})" style="display:inline-flex;align-items:center;gap:8px;padding:12px 22px;border-radius:12px;border:none;background:${C.primary};color:white;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px ${C.primary}40">
+          ${icon("plus","white",16)} Analisar primeiro ECG
+        </button>
+      </div>
+      <!-- Clock -->
+      <div class="hero-clock" style="position:absolute;top:24px;right:28px;background:white;border-radius:22px;padding:14px 22px;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.3);min-width:140px">
+        <div id="ecg-clk-t" style="font-size:34px;font-weight:800;color:${C.text};line-height:1;font-family:'Plus Jakarta Sans',sans-serif;letter-spacing:-2px">
+          ${hh}<span style="font-size:19px;color:${C.accent}">:${ss}</span>
+        </div>
+        <div id="ecg-clk-d" style="font-size:11px;color:${C.muted};margin-top:4px;font-weight:500">${dd}</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:4px;margin-top:7px;padding:3px 9px;border-radius:99px;background:${C.accentBg}">
+          <div style="width:6px;height:6px;border-radius:99px;background:${C.accent};animation:pulse 1.8s infinite"></div>
+          <span style="font-size:10px;font-weight:700;color:${C.accent}">IA PRONTA</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Metrics -->
+    <div class="metrics-row" style="display:flex;gap:12px;margin-bottom:20px">
+      ${[{l:"P1 — URGENTE",c:C.p1},{l:"P2 — ALTO",c:C.p2},{l:"P3 — MÉDIO",c:C.p3},{l:"P4 — ROTINA",c:C.p4},{l:"LAUDADOS HOJE",c:C.info}].map(m=>`
+      <div style="flex:1;background:${C.card};border:1px solid ${C.borderLt};border-radius:12px;padding:16px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.04)">
+        <div style="font-size:9px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;margin-bottom:10px">${m.l}</div>
+        <div style="font-size:28px;font-weight:800;color:${m.c};font-family:'Plus Jakarta Sans',sans-serif;line-height:1;margin-bottom:7px">—</div>
+        <div style="font-size:10px;color:${C.muted}">sem dados ainda</div>
+      </div>`).join("")}
+    </div>
+
+    <!-- Empty state -->
+    <div style="background:${C.card};border:2px dashed ${C.borderLt};border-radius:16px;padding:48px 24px;text-align:center">
+      <div style="width:56px;height:56px;border-radius:16px;background:${C.accentBg};display:flex;align-items:center;justify-content:center;margin:0 auto 16px;color:${C.accent}">${icon("file",C.accent,26)}</div>
+      <div style="font-size:15px;font-weight:700;color:${C.text};margin-bottom:8px">Nenhum ECG enviado ainda</div>
+      <div style="font-size:13px;color:${C.muted};margin-bottom:22px;line-height:1.6">Clique em <strong>"Novo ECG"</strong> para enviar uma imagem<br/>e iniciar a análise assistida por IA.</div>
+      <button onclick="setState({modal:true,error:null})" style="display:inline-flex;align-items:center;gap:7px;padding:11px 22px;border-radius:10px;border:2px solid ${C.primary};background:transparent;color:${C.primary};font-size:13px;font-weight:700;cursor:pointer">
+        ${icon("upload",C.primary,14)} Enviar ECG agora
+      </button>
+    </div>`;
+  }
+
+  // HOME — HISTÓRICO
+  else if(s.step==="home"&&s.nav==="hist"){
+    if(s.viewLaudo){
+      const l=s.viewLaudo;
+      const ec=l.urgencia==="emergência"||l.urgencia==="emergencia";
+      const eu=l.urgencia==="urgente";
+      const lc=ec?C.p1:eu?C.p2:C.p4;
+      content=`
+      <button onclick="setState({viewLaudo:null})" style="background:none;border:none;display:flex;align-items:center;gap:5px;color:${C.muted};font-size:13px;margin-bottom:18px;cursor:pointer">${icon("back",C.muted,14)} Voltar</button>
+      <div style="max-width:680px;margin:0 auto;background:${C.card};border:1px solid ${C.borderLt};border-radius:20px;padding:28px 30px">
+        <div style="border-bottom:1px solid ${C.borderLt};padding-bottom:14px;margin-bottom:18px">
+          <div style="font-size:16px;font-weight:800;color:#064E3B;letter-spacing:-.2px">LAUDO ELETROCARDIOGRÁFICO</div>
+          <div style="font-size:11px;color:${C.muted};margin-top:2px">ECG.EASY ASSIST · Validado pelo médico responsável</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px">
+          <div><div style="font-size:10px;color:${C.muted};text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Paciente</div><div style="font-size:13px;font-weight:600;color:${C.text}">${l.pac}${l.id_pac?" · "+l.id_pac:""}</div></div>
+          <div><div style="font-size:10px;color:${C.muted};text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Data</div><div style="font-size:13px;color:${C.text}">${l.signTime}</div></div>
+        </div>
+        <div style="background:${ec?"#FEF2F2":eu?"#FFFBEB":"#F0FDF4"};border:1px solid ${lc}40;border-radius:10px;padding:14px 16px;margin-bottom:18px">
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${lc};margin-bottom:7px">Conclusão · ${(l.urgencia||"rotina").toUpperCase()}</div>
+          <div style="font-size:13px;color:${C.text};line-height:1.75">${l.report?.laudo_texto||""}</div>
+        </div>
+        <div style="border-top:1px solid ${C.borderLt};padding-top:14px;display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="font-size:10px;color:${C.muted};text-transform:uppercase;margin-bottom:3px">Médico responsável</div>
+            <div style="font-size:14px;font-weight:700;color:${C.text}">${l.doctor?.nome||""}</div>
+            <div style="font-size:12px;color:${C.muted}">CRM/${l.doctor?.uf||""} ${l.doctor?.crm||""}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button onclick="generatePDF(state.viewLaudo)" style="padding:6px 14px;border-radius:7px;border:none;background:#064E3B;color:white;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:5px">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              PDF
+            </button>
+            <div style="display:flex;align-items:center;gap:5px;padding:6px 12px;background:${C.accentBg};border-radius:8px">
+              <span style="color:${C.primary}">${icon("check",C.primary,13)}</span>
+              <span style="font-size:11px;font-weight:700;color:${C.primary}">Validado</span>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    } else if(s.history.length===0){
+      content=`<div style="background:${C.card};border:2px dashed ${C.borderLt};border-radius:16px;padding:48px 24px;text-align:center">
+        <div style="width:52px;height:52px;border-radius:14px;background:#F1F5F9;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;color:${C.muted}">${icon("hist",C.muted,24)}</div>
+        <div style="font-size:15px;font-weight:700;color:${C.text};margin-bottom:7px">Histórico vazio</div>
+        <div style="font-size:13px;color:${C.muted}">Os laudos validados aparecerão aqui.</div>
+      </div>`;
+    } else {
+      content=s.history.map((l,i)=>{
+        const ec=l.urgencia==="emergência"||l.urgencia==="emergencia";
+        const eu=l.urgencia==="urgente";
+        const col=ec?C.p1:eu?C.p2:C.p4;
+        return `<div onclick="setState({viewLaudo:state.history[${i}]})" 
+          class="hover-row" style="background:${C.card};border:1px solid ${C.borderLt};border-radius:12px;padding:14px 18px;display:flex;align-items:center;gap:14px;cursor:pointer;margin-bottom:8px">
+          <img src="${l.preview}" style="width:56px;height:40px;object-fit:contain;border-radius:6px;border:1px solid ${C.borderLt};background:#F9FAFB;flex-shrink:0"/>
+          <div style="width:4px;height:36px;border-radius:99px;background:${col};flex-shrink:0"></div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+              <span style="font-size:13px;font-weight:700;color:${C.text}">${l.pac}</span>
+              <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:${col}18;color:${col}">${(l.urgencia||"rotina").toUpperCase()}</span>
+              <span style="font-size:10px;font-family:monospace;color:${C.muted}">${l.id}</span>
+            </div>
+            <div style="font-size:12px;color:${C.muted};overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${l.dx||""}</div>
+            <div style="font-size:11px;color:${C.primary};margin-top:3px">✓ ${l.medico}</div>
+          </div>
+          <div style="font-size:11px;color:${C.muted};flex-shrink:0;text-align:right">${l.data}</div>
+          <span style="color:${C.muted}">${icon("chevron",C.muted,14)}</span>
+        </div>`;
+      }).join("");
+      // Add click handler via data-index
+      content=`<div id="hist-list">${content}</div>`;
+    }
+  }
+
+  // PREVIEW
+  else if(s.step==="preview"){
+    content=`
+    <div style="max-width:640px;margin:0 auto">
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:16px;padding:18px;margin-bottom:16px">
+        <img src="${s.preview}" style="width:100%;max-height:340px;object-fit:contain;background:#F9FAFB;border-radius:10px;display:block"/>
+      </div>
+      ${s.error?`<div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:${C.p1}">${s.error}</div>`:""}
+      <div style="display:flex;gap:10px">
+        ${btnPrimary(`${icon("sparkle","white",14)} Analisar ECG com IA`,"analyze()",true)}
+        <button onclick="setState({modal:true})" style="padding:11px 18px;border-radius:10px;border:1.5px solid ${C.borderLt};background:${C.card};color:${C.muted};font-size:13px;font-weight:500;cursor:pointer;flex-shrink:0">Trocar imagem</button>
+      </div>
+    </div>`;
+  }
+
+  // ANALYZING
+  else if(s.step==="analyzing"){
+    content=`
+    <div style="max-width:560px;margin:0 auto;text-align:center;padding:36px 0">
+      <img src="${s.preview}" style="width:100%;max-height:200px;object-fit:contain;background:${C.card};border-radius:12px;border:1px solid ${C.borderLt};margin-bottom:28px;display:block"/>
+      <div style="width:44px;height:44px;margin:0 auto 18px;border-radius:99px;border:3.5px solid ${C.borderLt};border-top-color:${C.primary};animation:spin .8s linear infinite"></div>
+      <div style="font-size:15px;font-weight:600;color:${C.text};margin-bottom:6px">Analisando ECG...</div>
+      <div style="font-size:13px;color:${C.muted};line-height:1.65">Ritmo · Frequência · Eixo · Ondas · Intervalos · Morfologia</div>
+    </div>`;
+  }
+
+  // REVIEW
+  else if(s.step==="review"){
+    content=`
+    <div style="max-width:700px;margin:0 auto">
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:14px 18px;margin-bottom:14px;display:flex;align-items:center;gap:14px">
+        <img src="${s.preview}" style="width:80px;height:56px;object-fit:contain;border-radius:8px;border:1px solid ${C.borderLt};background:#F9FAFB;flex-shrink:0"/>
+        <div>
+          <div style="font-size:11px;font-weight:700;color:${C.primary};text-transform:uppercase;letter-spacing:.6px;margin-bottom:3px">✓ Análise concluída · <span style="color:${C.muted};font-weight:400">revise e edite antes de validar</span></div>
+          <div style="font-size:13px;color:${C.text};line-height:1.5;font-style:italic">"${(r.laudo_texto||"").slice(0,100)}..."</div>
+        </div>
+      </div>
+
+      ${(isEmerg||isUrgent)?`<div style="background:${isEmerg?"#7F1D1D":"#FFFBEB"};border:1px solid ${uc};border-radius:10px;padding:10px 16px;margin-bottom:14px;font-size:13px;font-weight:600;color:${isEmerg?"#FEE2E2":"#92400E"}">${isEmerg?"🚨":"⚠️"} ${(r.urgencia||"").toUpperCase()} — ${r.diagnostico}</div>`:""}
+      ${s.error?`<div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:${C.p1}">${s.error}</div>`:""}
+
+      <!-- Paciente -->
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px;margin-bottom:12px">
+        ${sectionLabel("👤 Identificação do paciente (opcional)")}
+        <div class="grid3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+          ${fieldRow("Nome",`<input type="text" value="${r.pac_nome||""}" placeholder="Nome completo" onchange="updateR('pac_nome',this.value)"/>`)}
+          ${fieldRow("ID / Prontuário",`<input type="text" value="${r.pac_id||""}" placeholder="Número" onchange="updateR('pac_id',this.value)"/>`)}
+          ${fieldRow("Data do exame",`<input type="date" value="${r.pac_data||""}" onchange="updateR('pac_data',this.value)"/>`)}
+        </div>
+      </div>
+
+      <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+        <!-- Ritmo + FC -->
+        <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px">
+          ${sectionLabel("♥ Ritmo e frequência")}
+          ${fieldRow("Tipo de ritmo",`<input type="text" value="${r.ritmo_tipo||""}" placeholder="ex: sinusal" onchange="updateR('ritmo_tipo',this.value)"/>`)}
+          ${fieldRow("Regularidade",`<select onchange="updateR('ritmo_reg',this.value)"><option ${r.ritmo_reg==="regular"?"selected":""}>regular</option><option ${r.ritmo_reg==="irregular"?"selected":""}>irregular</option><option ${r.ritmo_reg==="regularmente irregular"?"selected":""}>regularmente irregular</option></select>`)}
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            ${fieldRow("FC (bpm)",`<input type="number" value="${r.fc_bpm||""}" placeholder="72" onchange="updateR('fc_bpm',this.value)"/>`)}
+            ${fieldRow("Classificação",`<select onchange="updateR('fc_class',this.value)"><option ${r.fc_class==="normal"?"selected":""}>normal</option><option ${r.fc_class==="bradicardia"?"selected":""}>bradicardia</option><option ${r.fc_class==="taquicardia"?"selected":""}>taquicardia</option></select>`)}
+          </div>
+        </div>
+        <!-- Eixo + PR + QRS -->
+        <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px">
+          ${sectionLabel("🧭 Eixo · PR · QRS")}
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            ${fieldRow("Eixo",`<input type="text" value="${r.eixo||""}" placeholder="+60°" onchange="updateR('eixo',this.value)"/>`)}
+            ${fieldRow("Class. eixo",`<select onchange="updateR('eixo_class',this.value)"><option ${r.eixo_class==="normal"?"selected":""}>normal</option><option ${r.eixo_class==="desvio esquerdo"?"selected":""}>desvio esquerdo</option><option ${r.eixo_class==="desvio direito"?"selected":""}>desvio direito</option><option ${r.eixo_class==="indeterminado"?"selected":""}>indeterminado</option></select>`)}
+            ${fieldRow("PR (ms)",`<input type="number" value="${r.pr_ms||""}" placeholder="160" onchange="updateR('pr_ms',this.value)"/>`)}
+            ${fieldRow("Class. PR",`<select onchange="updateR('pr_class',this.value)"><option ${r.pr_class==="normal"?"selected":""}>normal</option><option ${r.pr_class==="curto (<120ms)"?"selected":""}>curto (&lt;120ms)</option><option ${r.pr_class==="prolongado (>200ms)"?"selected":""}>prolongado (&gt;200ms)</option></select>`)}
+            ${fieldRow("QRS (ms)",`<input type="number" value="${r.qrs_ms||""}" placeholder="90" onchange="updateR('qrs_ms',this.value)"/>`)}
+            ${fieldRow("Class. QRS",`<select onchange="updateR('qrs_class',this.value)"><option ${r.qrs_class==="normal"?"selected":""}>normal</option><option ${r.qrs_class==="borderline (110-119ms)"?"selected":""}>borderline (110-119ms)</option><option ${r.qrs_class==="alargado (≥120ms)"?"selected":""}>alargado (≥120ms)</option></select>`)}
+          </div>
+        </div>
+        <!-- ST + T + QTc -->
+        <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px">
+          ${sectionLabel("〰️ ST · T · QTc")}
+          ${fieldRow("Segmento ST",`<select onchange="updateR('st_desc',this.value)"><option ${r.st_desc==="isoelétrico"?"selected":""}>isoelétrico</option><option ${r.st_desc==="supra de ST"?"selected":""}>supra de ST</option><option ${r.st_desc==="infra de ST"?"selected":""}>infra de ST</option><option ${r.st_desc==="retificado"?"selected":""}>retificado</option><option ${r.st_desc==="não avaliável"?"selected":""}>não avaliável</option></select>`)}
+          ${fieldRow("Derivações (ST)",`<input type="text" value="${r.st_der||""}" placeholder="ex: V1-V4" onchange="updateR('st_der',this.value)"/>`)}
+          ${fieldRow("Onda T",`<select onchange="updateR('ondaT',this.value)"><option ${r.ondaT==="normal"?"selected":""}>normal</option><option ${r.ondaT==="invertida"?"selected":""}>invertida</option><option ${r.ondaT==="apiculada"?"selected":""}>apiculada</option><option ${r.ondaT==="achatada"?"selected":""}>achatada</option></select>`)}
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            ${fieldRow("QTc (ms)",`<input type="number" value="${r.qtc_ms||""}" placeholder="420" onchange="updateR('qtc_ms',this.value)"/>`)}
+            ${fieldRow("Class. QTc",`<select onchange="updateR('qtc_class',this.value)"><option ${r.qtc_class==="normal"?"selected":""}>normal</option><option ${r.qtc_class==="prolongado"?"selected":""}>prolongado</option><option ${r.qtc_class==="curto"?"selected":""}>curto</option></select>`)}
+          </div>
+        </div>
+        <!-- Diagnóstico -->
+        <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px">
+          ${sectionLabel("📋 Conclusão")}
+          ${fieldRow("Diagnóstico principal",`<input type="text" value="${r.diagnostico||""}" placeholder="ex: ECG dentro dos limites normais" onchange="updateR('diagnostico',this.value)"/>`)}
+          ${fieldRow("Urgência",`<select onchange="updateR('urgencia',this.value)"><option ${r.urgencia==="rotina"?"selected":""}>rotina</option><option ${r.urgencia==="urgente"?"selected":""}>urgente</option><option ${r.urgencia==="emergência"?"selected":""}>emergência</option></select>`)}
+          ${fieldRow("Achados adicionais",`<input type="text" value="${r.achados||""}" placeholder="outros achados relevantes" onchange="updateR('achados',this.value)"/>`)}
+          ${fieldRow(`Laudo completo <span style="font-size:10px;font-weight:400;background:#EEF2FF;color:#4338CA;padding:1px 6px;border-radius:3px;margin-left:4px">editável</span>`,`<textarea rows="5" onchange="updateR('laudo_texto',this.value)">${r.laudo_texto||""}</textarea>`)}
+        </div>
+      </div>
+      ${btnPrimary("Prosseguir para validação médica →","setState({step:'validate',error:null})",true)}
+    </div>`;
+  }
+
+  // VALIDATE
+  else if(s.step==="validate"){
+    const d=s.doctor;
+    content=`
+    <div style="max-width:600px;margin:0 auto">
+      <button onclick="setState({step:'review'})" style="background:none;border:none;display:flex;align-items:center;gap:5px;color:${C.muted};font-size:13px;margin-bottom:18px;cursor:pointer">${icon("back",C.muted,14)} Voltar ao laudo</button>
+
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px;margin-bottom:14px">
+        <div style="font-size:11px;font-weight:700;color:${C.primary};text-transform:uppercase;letter-spacing:.6px;margin-bottom:10px">Laudo para validação</div>
+        ${r.pac_nome?`<div style="font-size:13px;font-weight:600;color:${C.text};margin-bottom:4px">${r.pac_nome}${r.pac_id?" · "+r.pac_id:""}</div>`:""}
+        <div style="font-size:13px;color:${C.text};line-height:1.75;padding:10px 12px;background:#F9FAFB;border-radius:8px">${r.laudo_texto||""}</div>
+        ${(isEmerg||isUrgent)?`<div style="margin-top:10px;padding:8px 12px;background:${isEmerg?"#FEF2F2":"#FFFBEB"};border-radius:7px;font-size:12px;font-weight:600;color:${uc}">${isEmerg?"🚨":"⚠️"} Urgência: ${(r.urgencia||"").toUpperCase()}</div>`:""}
+      </div>
+
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px;margin-bottom:14px">
+        <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:9px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:#3730A3;line-height:1.6">
+          🔐 Ao assinar, você confirma que revisou este laudo e valida seu conteúdo como documento médico oficial gerado com assistência de IA.
+        </div>
+        ${sectionLabel("🩺 Médico responsável")}
+        <div class="grid3" style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px">
+          ${fieldRow("Nome completo *",`<input type="text" value="${d.nome}" placeholder="Dr(a). Nome Sobrenome" onchange="setState({doctor:{...state.doctor,nome:this.value}})"/>`)}
+          ${fieldRow("CRM *",`<input type="text" value="${d.crm}" placeholder="000000" onchange="setState({doctor:{...state.doctor,crm:this.value}})"/>`)}
+          ${fieldRow("UF",`<select onchange="setState({doctor:{...state.doctor,uf:this.value}})">
+            ${["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"].map(u=>`<option ${d.uf===u?"selected":""}>${u}</option>`).join("")}
+          </select>`)}
+        </div>
+        ${s.error?`<div style="font-size:12px;color:${C.p1};margin-top:6px">${s.error}</div>`:""}
+      </div>
+
+      ${btnPrimary(`${icon("check","white",14)} Validar e assinar laudo`,"doSign()",true)}
+    </div>`;
+  }
+
+  // SIGNED
+  else if(s.step==="signed"){
+    const d=s.doctor;
+    content=`
+    <div style="max-width:640px;margin:0 auto">
+      <div style="background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:${C.primary}">
+        ${icon("check",C.primary,16)} Laudo validado e assinado em ${s.signTime}
+      </div>
+
+      <div style="background:${C.card};border:1px solid #D1D5DB;border-radius:16px;padding:28px 30px;margin-bottom:16px">
+        <div style="border-bottom:1px solid ${C.borderLt};padding-bottom:14px;margin-bottom:16px">
+          <div style="font-size:16px;font-weight:800;color:#064E3B;letter-spacing:-.2px">LAUDO ELETROCARDIOGRÁFICO</div>
+          <div style="font-size:11px;color:${C.muted};margin-top:2px">ECG.EASY ASSIST · Análise Assistida por IA com Validação Médica</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px">
+          <div><div style="font-size:10px;color:${C.muted};text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Paciente</div><div style="font-size:13px;font-weight:600;color:${C.text}">${r.pac_nome||"Não identificado"}${r.pac_id?" · "+r.pac_id:""}</div></div>
+          <div><div style="font-size:10px;color:${C.muted};text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Data do exame</div><div style="font-size:13px;color:${C.text}">${r.pac_data||"Não informada"}</div></div>
+        </div>
+        <div style="background:${isEmerg?"#FEF2F2":isUrgent?"#FFFBEB":"#F0FDF4"};border:1px solid ${uc}40;border-radius:9px;padding:12px 16px;margin-bottom:16px">
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${uc};margin-bottom:7px">Conclusão · ${(r.urgencia||"rotina").toUpperCase()}</div>
+          <div style="font-size:13px;color:${C.text};line-height:1.75">${r.laudo_texto||""}</div>
+        </div>
+        <div style="border-top:1px solid ${C.borderLt};padding-top:14px;display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="font-size:10px;color:${C.muted};text-transform:uppercase;margin-bottom:3px">Médico responsável</div>
+            <div style="font-size:14px;font-weight:700;color:${C.text}">${d.nome}</div>
+            <div style="font-size:12px;color:${C.muted}">CRM/${d.uf} ${d.crm}</div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:10px;color:${C.muted};margin-bottom:3px">Validado em</div>
+            <div style="font-size:12px;color:${C.text}">${s.signTime}</div>
+          </div>
+        </div>
+      </div>
+
+      <button onclick="generatePDF()" style="width:100%;padding:13px;border-radius:10px;border:none;background:#064E3B;color:white;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 2px 12px rgba(6,78,59,.35)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Gerar PDF do Laudo
+      </button>
+      <div style="display:flex;gap:10px;margin-bottom:14px">
+        <button id="copyBtn" onclick="copyLaudo()" style="flex:1;padding:11px;border-radius:10px;border:1px solid ${s.copied?"#86EFAC":C.borderLt};background:${s.copied?"#F0FDF4":C.card};color:${s.copied?C.primary:C.text};font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
+          ${s.copied?icon("check",C.primary,14):icon("copy",C.text,14)} ${s.copied?"Copiado!":"Copiar laudo"}
+        </button>
+        <button onclick="setState({nav:'hist',viewLaudo:null});resetFlow();" style="flex:1;padding:11px;border-radius:10px;border:none;background:${C.primary};color:white;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px ${C.primary}35">
+          Ver histórico
+        </button>
+        <button onclick="resetFlow()" style="padding:11px 16px;border-radius:10px;border:1px solid ${C.borderLt};background:${C.card};color:${C.muted};font-size:13px;cursor:pointer">Novo ECG</button>
+      </div>
+      <div style="padding:10px 14px;background:#FFFBEB;border:1px solid #FCD34D;border-radius:8px;font-size:11px;color:#92400E;line-height:1.6">
+        ⚠️ Análise assistida por IA — validada pelo médico identificado. Correlacionar com o quadro clínico do paciente.
+      </div>
+    </div>`;
+  }
+
+  // ── AI panel ──
+  const aiPanelHtml=s.aiPanel?`
+  <div style="position:fixed;bottom:66px;right:22px;width:290px;background:#0d1117;border-radius:18px;padding:18px;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 50px rgba(0,0,0,.4);z-index:99;animation:fadeUp .18s">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:6px;color:${C.accent}">${icon("sparkle",C.accent,13)} <span style="font-size:13px;font-weight:700;color:white">ECG Assistant</span></div>
+      <button onclick="setState({aiPanel:false})" style="background:none;border:none;color:${C.muted}">${icon("x",C.muted,14)}</button>
+    </div>
+    <div style="background:#161d2a;border-radius:10px;padding:11px 13px;margin-bottom:11px;font-size:12px;color:#94a3b8;line-height:1.65">
+      ${s.history.length===0?"Olá, Dr. Ivaldo! Nenhum ECG analisado ainda. Clique em <strong style='color:white'>Novo ECG</strong> para começar.":
+        `Você tem <strong style='color:white'>${s.history.length}</strong> laudo${s.history.length>1?"s":""} no histórico. Deseja analisar um novo ECG?`}
+    </div>
+    <div style="display:flex;gap:7px">
+      <button onclick="setState({aiPanel:false,modal:true,error:null})" style="flex:1;padding:8px;border-radius:8px;border:none;background:${C.primary};color:white;font-size:12px;font-weight:600;cursor:pointer">Novo ECG</button>
+      <button onclick="setState({aiPanel:false,nav:'hist',viewLaudo:null})" style="padding:8px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:transparent;color:#94a3b8;font-size:12px;cursor:pointer">Histórico</button>
+    </div>
+  </div>`:"";
+
+  // ── Settings screen ──
+  if(s.step==="home"&&s.nav==="config"){
+    content=`
+    <div style="max-width:560px;margin:0 auto">
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:16px;padding:28px;margin-bottom:16px">
+        <!-- Clinic Info Card -->
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:16px;padding:20px;margin-bottom:14px">
+        <div style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;margin-bottom:14px">&#127968; Dados da clínica / instituição</div>
+
+        <!-- Logo upload -->
+        <label style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px">Logo (aparece no PDF)</label>
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+          ${s.logo?`<img src="${s.logo}" style="height:52px;max-width:100px;object-fit:contain;border:1px solid ${C.borderLt};border-radius:6px;padding:4px;background:#F9FAFB"/>`:
+            `<div style="width:80px;height:52px;border:2px dashed ${C.borderLt};border-radius:6px;display:flex;align-items:center;justify-content:center;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${C.muted}" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </div>`}
+          <div style="flex:1">
+            <button onclick="document.getElementById('logoUpload').click()" style="padding:8px 14px;border-radius:8px;border:1.5px solid ${C.borderLt};background:${C.card};color:${C.text};font-size:12px;font-weight:600;cursor:pointer;display:block;margin-bottom:6px">
+              ${s.logo?"Trocar logo":"Enviar logo"}
+            </button>
+            ${s.logo?`<button onclick="localStorage.removeItem('ecg_logo');setState({logo:''})" style="padding:5px 10px;border-radius:6px;border:1px solid #FCA5A5;background:white;color:#B91C1C;font-size:11px;cursor:pointer">Remover</button>`:""}
+            <div style="font-size:11px;color:${C.muted};margin-top:4px">JPG, PNG — até 500 KB</div>
+          </div>
+        </div>
+        <input type="file" id="logoUpload" accept="image/*" style="display:none" onchange="(function(f){if(!f)return;var r=new FileReader();r.onload=function(e){var b=e.target.result;if(b.length>700000){setState({error:'Logo muito grande. Use uma imagem menor de 500KB.'});return;}localStorage.setItem('ecg_logo',b);setState({logo:b,error:null});};r.readAsDataURL(f);})(this.files[0])"/>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+          <div>
+            <label style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px">Nome da clínica / hospital</label>
+            <input type="text" id="clinicInput" value="${s.clinicName}" placeholder="ex: Hospital Municipal de Morrinhos" onchange="(function(v){localStorage.setItem('ecg_clinic',v);setState({clinicName:v});})(this.value)" style="width:100%;padding:9px 12px;border:1.5px solid ${C.borderLt};border-radius:8px;font-size:13px;background:#f8fafc;font-family:Inter,sans-serif"/>
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px">Especialidade do médico</label>
+            <input type="text" id="specInput" value="${s.specialty}" placeholder="ex: Cardiologista · CRM-GO 28829" onchange="(function(v){localStorage.setItem('ecg_specialty',v);setState({specialty:v});})(this.value)" style="width:100%;padding:9px 12px;border:1.5px solid ${C.borderLt};border-radius:8px;font-size:13px;background:#f8fafc;font-family:Inter,sans-serif"/>
+          </div>
+        </div>
+
+        ${s.clinicName||s.logo?`<div style="background:${C.accentBg};border:1px solid ${C.accent}30;border-radius:8px;padding:10px 14px;font-size:12px;color:#065f46;display:flex;align-items:center;gap:6px">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+          Dados salvos — aparecerão no cabeçalho do PDF
+        </div>`:""}
+      </div>
+
+      <!-- API Key Card -->
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:16px;padding:20px;margin-bottom:14px">
+        <div style="font-size:13px;font-weight:700;color:${C.text};margin-bottom:6px">Chave de API Anthropic</div>
+        <div style="font-size:12px;color:${C.muted};margin-bottom:16px;line-height:1.65">
+          Para analisar ECGs, o app precisa de uma chave de API da Anthropic.<br/>
+          Obtenha a sua em <a href="https://console.anthropic.com" target="_blank" style="color:${C.primary}">console.anthropic.com</a> → API Keys.
+        </div>
+        ${s.apiKey?`
+        <div style="background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">
+          <div>
+            <div style="font-size:11px;font-weight:700;color:${C.primary};margin-bottom:2px">CHAVE CONFIGURADA</div>
+            <div style="font-size:13px;color:${C.text};font-family:monospace">${s.apiKey.slice(0,12)}••••••••••••${s.apiKey.slice(-4)}</div>
+          </div>
+          <button onclick="clearApiKey()" style="padding:6px 12px;border-radius:7px;border:1px solid #FCA5A5;background:white;color:#B91C1C;font-size:12px;cursor:pointer">Remover</button>
+        </div>`:`
+        <div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#B91C1C">
+          Nenhuma chave configurada — análise de ECG indisponível.
+        </div>`}
+        <label>Nova chave de API</label>
+        <input type="password" id="keyInputSettings" placeholder="sk-ant-api03-..." style="margin-top:4px;margin-bottom:12px"/>
+        ${s.error?`<div style="font-size:12px;color:#B91C1C;margin-bottom:10px">${s.error}</div>`:""}
+        <button onclick="(function(){var k=(document.getElementById('keyInputSettings')||{}).value||'';k=k.trim();if(!k||!k.startsWith('sk-')){setState({error:'Chave inválida. Deve começar com sk-'});return;}localStorage.setItem('ecg_api_key',k);setState({apiKey:k,showKeyModal:false,error:null,nav:'dash'});})();" style="display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:11px 22px;border-radius:10px;border:none;background:${C.primary};color:white;font-size:13px;font-weight:700;cursor:pointer;width:100%;box-shadow:0 2px 8px ${C.primary}35">
+          Salvar chave
+        </button>
+      </div>
+      </div>
+
+      <div style="background:${C.card};border:1px solid ${C.borderLt};border-radius:14px;padding:18px">
+        <div style="font-size:11px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.8px;margin-bottom:10px">Como obter a chave</div>
+        <div style="font-size:12px;color:${C.muted};line-height:1.75">
+          1. Acesse <strong>console.anthropic.com</strong> e faça login<br/>
+          2. Clique em <strong>API Keys</strong> no menu lateral<br/>
+          3. Clique em <strong>Create Key</strong> e copie a chave<br/>
+          4. Cole aqui e clique em <strong>Salvar chave</strong>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // ── Key modal (first use) ──
+  const keyModal=s.showKeyModal?`
+  <div style="position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:300;display:flex;align-items:center;justify-content:center;padding:16px">
+    <div style="background:white;border-radius:24px;padding:32px 28px;width:100%;max-width:420px;box-shadow:0 24px 60px rgba(0,0,0,.5)">
+      <div style="width:52px;height:52px;border-radius:14px;background:${C.accentBg};display:flex;align-items:center;justify-content:center;margin-bottom:16px">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${C.primary}" stroke-width="2" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+      </div>
+      <div style="font-size:18px;font-weight:800;color:#0f172a;margin-bottom:8px">Configurar ECG.EASY ASSIST</div>
+      <div style="font-size:13px;color:#64748b;margin-bottom:20px;line-height:1.65">
+        Para analisar ECGs com IA, você precisa de uma chave de API da Anthropic.<br/>
+        Obtenha gratuitamente em <a href="https://console.anthropic.com" target="_blank" style="color:${C.primary};font-weight:600">console.anthropic.com</a>
+      </div>
+      <label style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px">Chave de API</label>
+      <input type="password" id="keyModalInput" placeholder="sk-ant-api03-..." style="width:100%;padding:11px 14px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:13px;outline:none;font-family:monospace;margin-bottom:8px"/>
+      ${s.error?`<div style="font-size:12px;color:#B91C1C;margin-bottom:8px">${s.error}</div>`:""}
+      <button onclick="(function(){var k=(document.getElementById('keyModalInput')||{}).value||'';k=k.trim();if(!k||!k.startsWith('sk-')){setState({error:'Chave inválida. Deve começar com sk-'});return;}localStorage.setItem('ecg_api_key',k);setState({apiKey:k,showKeyModal:false,error:null});})();" 
+        style="width:100%;padding:12px;border-radius:10px;border:none;background:#059669;color:white;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px;box-shadow:0 2px 10px #05966935">
+        Salvar e continuar
+      </button>
+      <div style="font-size:11px;color:#94a3b8;text-align:center">A chave fica salva apenas no seu dispositivo (localStorage)</div>
+    </div>
+  </div>`:"";
+
+  // ── Assembly ──
+  document.getElementById("app").innerHTML=`
+  ${sidebar}
+  <div style="flex:1;overflow:auto;display:flex;flex-direction:column">
+    ${topbar}
+    <div id="content" style="padding:20px 24px 60px;flex:1">${content}</div>
+  </div>
+  ${modal}
+  <!-- AI button -->
+  <button class="mobile-fab" onclick="setState({aiPanel:!state.aiPanel})" style="position:fixed;bottom:22px;right:22px;background:${C.sidebar};border-radius:99px;padding:11px 18px;border:none;cursor:pointer;display:flex;align-items:center;gap:7px;box-shadow:0 6px 28px rgba(0,0,0,.3);z-index:100">
+    <span style="color:${C.accent}">${icon("sparkle",C.accent,14)}</span>
+    <span style="font-size:13px;font-weight:600;color:white">Assistente</span>
+    <div style="width:6px;height:6px;border-radius:99px;background:${C.accent};animation:pulse 1.8s infinite"></div>
+  </button>
+  ${aiPanelHtml}
+  ${keyModal}`;
+
+  // History click handlers
+  if(s.nav==="hist"&&!s.viewLaudo&&s.history.length>0){
+    document.querySelectorAll("#hist-list > div").forEach((el,i)=>{
+      el.onclick=()=>setState({viewLaudo:s.history[i]});
+    });
+  }
+}
+
+// ── Expose to window ──────────────────────────────────────────
+window.setState=setState;
+window.handleFileInput=handleFileInput;
+window.analyze=analyze;
+window.updateR=updateR;
+window.doSign=doSign;
+window.resetFlow=resetFlow;
+window.saveApiKey=saveApiKey;
+window.generatePDF=generatePDF;
+window.clearApiKey=clearApiKey;
+function buildLaudoHTML(laudoObj){
+  var r=laudoObj?laudoObj.report:state.report;
+  var d=laudoObj?laudoObj.doctor:state.doctor;
+  var prev=laudoObj?laudoObj.preview:state.preview;
+  var sTime=laudoObj?laudoObj.signTime:state.signTime;
+  var logo=state.logo||localStorage.getItem("ecg_logo")||"";
+  var clinic=state.clinicName||"";
+  var spec=state.specialty||"";
+  var isEmerg=r.urgencia==="emergência"||r.urgencia==="emergencia";
+  var isUrgent=r.urgencia==="urgente";
+  var urgC=isEmerg?"#dc2626":isUrgent?"#ea580c":"#059669";
+  var urgBg=isEmerg?"#FEF2F2":isUrgent?"#FFFBEB":"#F0FDF4";
+
+  var rows=[
+    ["Ritmo",(r.ritmo_tipo||"")+" "+(r.ritmo_reg||"")],
+    ["Frequência cardíaca",(r.fc_bpm||"")+" bpm — "+(r.fc_class||"")],
+    ["Eixo elétrico",(r.eixo||"")+" ("+(r.eixo_class||"")+")"],
+    ["Onda P",r.ondaP||""],
+    ["Intervalo PR",(r.pr_ms||"")+" ms ("+(r.pr_class||"")+")"],
+    ["Complexo QRS",(r.qrs_ms||"")+" ms ("+(r.qrs_class||"")+(r.qrs_morf&&r.qrs_morf!=="normal"?", "+r.qrs_morf:"")+")"],
+    ["Segmento ST",(r.st_desc||"")+(r.st_der?" em "+r.st_der:"")],
+    ["Onda T",r.ondaT||""],
+    ["QTc",(r.qtc_ms||"")+" ms ("+(r.qtc_class||"")+") — Bazett"],
+  ].filter(function(x){return x[1].trim();});
+
+  var half=Math.ceil(rows.length/2);
+  var c1=rows.slice(0,half),c2=rows.slice(half);
+  function trow(row){return '<tr><td class="fl">'+row[0]+'</td><td class="fv">'+row[1]+'</td></tr>';}
+
+  return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/>'
+  +'<title>Laudo ECG'+(r.pac_nome?" - "+r.pac_nome:"")+'</title>'
+  +'<style>'
+  +'@page{size:A4;margin:14mm 16mm 14mm 16mm}'
+  +'*{box-sizing:border-box;margin:0;padding:0}'
+  +'body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#1a1a1a;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+  +'.page{max-width:178mm;margin:0 auto}'
+  +'.pact{padding:12px 16px;background:#ecfdf5;border-bottom:1px solid #86efac;display:flex;gap:10px;align-items:center}'
+  +'.pbtn{padding:10px 24px;border-radius:8px;border:none;background:#059669;color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:Arial}'
+  +'.pinfo{font-size:13px;color:#065f46}'
+  +'.hdr{display:flex;align-items:center;justify-content:space-between;padding-bottom:9px;border-bottom:2.5px solid #059669;margin-bottom:11px}'
+  +'.hl{display:flex;align-items:center;gap:11px}'
+  +'.logo{max-height:50px;max-width:100px;object-fit:contain}'
+  +'.cn{font-size:12pt;font-weight:700;color:#0f172a}'
+  +'.cs{font-size:8pt;color:#64748b;margin-top:2px}'
+  +'.hr{text-align:right}'
+  +'.dt{font-size:13pt;font-weight:700;color:#059669}'
+  +'.ds{font-size:7pt;color:#94a3b8;margin-top:1px}'
+  +'.pat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;padding:7px 10px;margin-bottom:9px;display:flex;gap:18px;flex-wrap:wrap}'
+  +'.pf label{font-size:6.5pt;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.4px;display:block;margin-bottom:1px}'
+  +'.pf span{font-size:10pt;font-weight:700;color:#0f172a}'
+  +'.st{font-size:7pt;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;padding-bottom:2px;border-bottom:1px solid #e2e8f0}'
+  +'.ecg{width:100%;border:1px solid #e2e8f0;display:block;margin-bottom:9px}'
+  +'.fg{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;margin-bottom:10px}'
+  +'.ft{width:100%;border-collapse:collapse}'
+  +'.ft tr{border-bottom:.3px solid #f1f5f9}'
+  +'.ft tr:last-child{border-bottom:none}'
+  +'td.fl{padding:3px 5px;font-size:8.5pt;color:#64748b;font-weight:500;width:44%}'
+  +'td.fv{padding:3px 5px;font-size:8.5pt;color:#0f172a;font-weight:700}'
+  +'.conc{border:1.5px solid '+urgC+';border-radius:4px;padding:9px 12px;margin-bottom:13px;background:'+urgBg+'}'
+  +'.ch{font-size:7.5pt;font-weight:700;color:'+urgC+';text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px}'
+  +'.ub{background:'+urgC+'18;padding:1px 7px;border-radius:99px;font-size:7pt;margin-left:7px;border:1px solid '+urgC+'30}'
+  +'.ct{font-size:10pt;color:#0f172a;line-height:1.6}'
+  +'.sig{border-top:1px solid #e2e8f0;padding-top:9px;display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px}'
+  +'.sl{border-top:1px solid #1a1a1a;width:160px;margin-bottom:5px}'
+  +'.sn{font-size:10pt;font-weight:700;color:#0f172a;text-align:center}'
+  +'.sc{font-size:8pt;color:#64748b;text-align:center}'
+  +'.vb{display:inline-flex;align-items:center;gap:3px;padding:3px 9px;background:#f0fdf4;border:1px solid #86efac;border-radius:4px;font-size:7.5pt;color:#059669;font-weight:700}'
+  +'.ftr{border-top:1px solid #e2e8f0;padding-top:7px;display:flex;justify-content:space-between}'
+  +'.ftext{font-size:7pt;color:#94a3b8;line-height:1.5}'
+  +'@media print{.pact{display:none!important}}'
+  +'</style></head><body>'
+  // Print action bar (hidden when printing)
+  +'<div class="pact">'
+  +'<button class="pbtn" onclick="window.print()">&#11015; Salvar como PDF</button>'
+  +'<span class="pinfo">Na janela de impressão, selecione <strong>destino: Salvar como PDF</strong></span>'
+  +'</div>'
+  +'<div class="page">'
+  // Header
+  +'<div class="hdr"><div class="hl">'
+  +(logo?'<img src="'+logo+'" class="logo" alt="Logo"/>':'')
+  +(clinic?'<div><div class="cn">'+clinic+'</div>'+(spec?'<div class="cs">'+spec+'</div>':'')+'</div>':'')
+  +'</div><div class="hr"><div class="dt">LAUDO ELETROCARDIOGRÁFICO</div><div class="ds">ECG.EASY ASSIST &bull; Análise com suporte de IA</div></div></div>'
+  // Patient
+  +'<div class="pat">'
+  +'<div class="pf"><label>Paciente</label><span>'+(r.pac_nome||"Não identificado")+'</span></div>'
+  +(r.pac_id?'<div class="pf"><label>ID / Prontuário</label><span>'+r.pac_id+'</span></div>':'')
+  +(r.pac_data?'<div class="pf"><label>Data do exame</label><span>'+r.pac_data+'</span></div>':'')
+  +'<div class="pf"><label>Emitido em</label><span>'+(sTime||'')+'</span></div>'
+  +'</div>'
+  // ECG image
+  +(prev?'<div class="st">Traçado eletrocardiográfico</div><img src="'+prev+'" class="ecg" alt="ECG"/>':'')
+  // Findings
+  +'<div class="st" style="margin-top:4px">Achados sistemáticos</div>'
+  +'<div class="fg">'
+  +'<table class="ft">'+c1.map(trow).join('')+'</table>'
+  +'<table class="ft">'+c2.map(trow).join('')+'</table>'
+  +'</div>'
+  // Conclusion
+  +'<div class="conc"><div class="ch">Conclusão<span class="ub">'+(r.urgencia||"rotina").toUpperCase()+'</span></div>'
+  +'<div class="ct">'+(r.laudo_texto||"")+'</div>'
+  +(r.achados?'<div style="margin-top:5px;font-size:9pt;color:#475569;font-style:italic">Achados adicionais: '+r.achados+'</div>':'')
+  +'</div>'
+  // Signature
+  +'<div class="sig"><div><div class="sl"></div><div class="sn">'+(d.nome||'')+'</div><div class="sc">CRM/'+(d.uf||'')+' '+(d.crm||'')+'</div>'+(spec?'<div class="sc">'+spec+'</div>':'')+'</div>'
+  +'<div style="text-align:right"><div class="vb">&#10003; Laudo validado</div><div style="font-size:8pt;color:#64748b;margin-top:4px">Validado em '+(sTime||'')+'</div></div></div>'
+  // Footer
+  +'<div class="ftr"><div class="ftext">Análise gerada com assistência de inteligência artificial (ECG.EASY ASSIST)<br/>e validada pelo médico responsável. Não dispensa avaliação clínica completa.</div>'
+  +'<div class="ftext" style="text-align:right">ECG.EASY ASSIST<br/>Análise &bull; Interpretação &bull; Validação</div></div>'
+  +'</div></body></html>';
+}
+
+function generatePDF(laudoObj){
+  var html=buildLaudoHTML(laudoObj);
+
+  // Method 1: hidden iframe (works from file://, no popup blocker)
+  try{
+    var ifr=document.createElement("iframe");
+    ifr.style.cssText="position:fixed;top:0;left:-9999px;width:210mm;height:297mm;border:none;";
+    document.body.appendChild(ifr);
+    var doc=ifr.contentDocument||ifr.contentWindow.document;
+    doc.open();doc.write(html);doc.close();
+    setTimeout(function(){
+      try{
+        ifr.contentWindow.focus();
+        ifr.contentWindow.print();
+        setTimeout(function(){try{document.body.removeChild(ifr);}catch(e){}},4000);
+      }catch(e){
+        // Method 2 fallback: download HTML file
+        document.body.removeChild(ifr);
+        downloadLaudoHTML(html,laudoObj);
+      }
+    },900);
+  }catch(e){
+    // Method 2 fallback: download HTML file
+    downloadLaudoHTML(html,laudoObj);
+  }
+}
+
+function downloadLaudoHTML(html,laudoObj){
+  var r=laudoObj?laudoObj.report:state.report;
+  var fname="laudo-ecg-"+(r.pac_nome||"paciente").replace(/[^a-zA-Z0-9]/g,"-").replace(/-+/g,"-")+".html";
+  var blob=new Blob([html],{type:"text/html;charset=utf-8"});
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=fname;
+  document.body.appendChild(a);a.click();document.body.removeChild(a);
+  setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+  alert("Arquivo baixado! Abra o arquivo .html e clique em 'Salvar como PDF'.");
+}
+
+window.copyLaudo=()=>{
+  const r=state.report;const d=state.doctor;
+  const t=`LAUDO ELETROCARDIOGRÁFICO\n\nPaciente: ${r.pac_nome||"Não identificado"}${r.pac_id?" · "+r.pac_id:""}\nData: ${r.pac_data||"Não informada"}\n\n${r.laudo_texto||""}\n\nUrgência: ${(r.urgencia||"rotina").toUpperCase()}\n\nMédico: ${d.nome}\nCRM/${d.uf} ${d.crm}\nValidado em: ${state.signTime}\nECG.EASY ASSIST`;
+  navigator.clipboard.writeText(t).catch(()=>{});
+  setState({copied:true});
+  setTimeout(()=>setState({copied:false}),2200);
+};
+
+// ── Initial render ────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
